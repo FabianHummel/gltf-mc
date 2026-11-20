@@ -1,0 +1,5 @@
+.venv
+.idea
+/target
+/models
+.DS_Store

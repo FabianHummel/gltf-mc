@@ -1,0 +1,9 @@
+{
+    "name": "gltf-mc",
+    "resource_pack": {
+        "load": [
+            "."
+        ]
+    },
+    "output": "build"
+}
