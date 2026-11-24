@@ -196,7 +196,7 @@ pub fn main() {
         + ibm_height;           // Inverse bind matrices
 
     if output_height > 4096 && image_data.width() < 4096 || output_height > 8 * image_data.width() {
-        println!("output height ({output_height}) may be too high, consider increasing width of input texture.");
+        println!("output height ({}) may be too high, consider increasing width of input texture (currently {})", output_height, image_data.width());
     }
 
     // create output image
@@ -321,8 +321,11 @@ pub fn main() {
                 }
             }
 
+            let texture_namespace = args.texture_namespace.clone()
+                .map(|tex_ns| format!("{tex_ns}/{animation_name}"));
+
             let model_definition = generate_model_definition(
-                &args.texture_namespace,
+                &texture_namespace,
                 &output_texture_path,
                 &mut output_image,
                 num_faces,

@@ -1,3 +1,4 @@
+import itertools
 import logging
 import os
 import subprocess
@@ -6,17 +7,17 @@ from pathlib import Path
 from typing import ClassVar
 
 from beet import (
+    BinaryFile,
     Context,
     ErrorMessage,
     Model,
     NamespaceFileScope,
-    TextFile,
     Texture,
     subproject,
 )
 
 
-class GltfAsset(TextFile):
+class GltfAsset(BinaryFile):
     scope: ClassVar[NamespaceFileScope] = ("models",)
     extension: ClassVar[str] = ".glb"
 
@@ -31,7 +32,7 @@ def beet_default(ctx: Context):
 
     yield
 
-    gltf_assets: dict[str, GltfAsset] = ctx.assets[GltfAsset]
+    gltf_assets = dict(ctx.assets[GltfAsset])
 
     config = ctx.meta.get("gltf-mc") or {}
     bin = config.get("binary") or "gltf-mc"
@@ -41,11 +42,17 @@ def beet_default(ctx: Context):
 
         if not asset_dir.is_dir():
             ctx.assets.models[path] = Model(source_path=asset_dir.with_suffix(".json"))
-            ctx.assets.textures[tex_ns] = Texture(source_path=asset_dir.with_suffix(".png"))
+            ctx.assets.textures[tex_ns] = Texture(
+                source_path=asset_dir.with_suffix(".png")
+            )
         else:
-            for file in os.listdir(asset_dir):
-                filename = os.fsdecode(file)
-                print(filename)
+            for texture, model in itertools.batched(os.listdir(asset_dir), 2):
+                ctx.assets.models[path + "/" + model.removesuffix(".json")] = Model(
+                    source_path=asset_dir / model
+                )
+                ctx.assets.textures[tex_ns + "/" + texture.removesuffix(".png")] = (
+                    Texture(source_path=asset_dir / texture)
+                )
 
     ctx.assets[GltfAsset].clear()
 
@@ -61,28 +68,30 @@ def convert_asset(
         )
 
     cache = ctx.cache.get(__name__)
+    assert cache is not None
 
     cached_asset_path = cache.directory / sha256(path.encode("utf-8")).hexdigest()
 
-    if (
-        not cache.has_changed(glb.source_path, tex.source_path)
-        and cached_asset_path.exists()
+    if not cache.has_changed(glb.source_path, tex.source_path) and (
+        cached_asset_path.exists()
+        or cached_asset_path.with_suffix(".json").exists()
+        and cached_asset_path.with_suffix(".png").exists()
     ):
         return (
             cached_asset_path,
             tex_ns,
         )
 
-    logger.info(f' → Generating "{path}"')
+    logger.info(f'Generating "{path}"')
 
     try:
         subprocess.run(
             args=[
                 bin,
                 "--glb",
-                glb.source_path,
+                str(glb.source_path),
                 "--texture",
-                tex.source_path,
+                str(tex.source_path),
                 "--output-model",
                 str(cached_asset_path),
                 "--output-texture",
