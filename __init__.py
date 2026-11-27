@@ -1,8 +1,7 @@
-import itertools
 import logging
 import os
+import shutil
 import subprocess
-from hashlib import sha256
 from pathlib import Path
 from typing import ClassVar
 
@@ -46,12 +45,12 @@ def beet_default(ctx: Context):
                 source_path=asset_dir.with_suffix(".png")
             )
         else:
-            for texture, model in itertools.batched(os.listdir(asset_dir), 2):
-                ctx.assets.models[path + "/" + model.removesuffix(".json")] = Model(
-                    source_path=asset_dir / model
+            for name in {os.path.splitext(file)[0] for file in os.listdir(asset_dir)}:
+                ctx.assets.models[path + "/" + name] = Model(
+                    source_path=asset_dir / (name + ".json")
                 )
-                ctx.assets.textures[tex_ns + "/" + texture.removesuffix(".png")] = (
-                    Texture(source_path=asset_dir / texture)
+                ctx.assets.textures[tex_ns + "/" + name] = Texture(
+                    source_path=asset_dir / (name + ".png")
                 )
 
     ctx.assets[GltfAsset].clear()
@@ -70,7 +69,7 @@ def convert_asset(
     cache = ctx.cache.get(__name__)
     assert cache is not None
 
-    cached_asset_path = cache.directory / sha256(path.encode("utf-8")).hexdigest()
+    cached_asset_path = cache.get_path(path)
 
     if not cache.has_changed(glb.source_path, tex.source_path) and (
         cached_asset_path.exists()
@@ -83,6 +82,9 @@ def convert_asset(
         )
 
     logger.info(f'Generating "{path}"')
+
+    if cached_asset_path.exists():
+        shutil.rmtree(cached_asset_path)
 
     try:
         subprocess.run(

@@ -77,12 +77,6 @@ pub fn main() {
 
     println!("{}", "Model information:".bold());
 
-    let num_animations = glb.animations().len() as u32;
-    println!(" · Animations: {}", num_animations.to_string().cyan().bold());
-    for animation in glb.animations() {
-        println!("   - {}", animation.name().map(|str| str.to_string().cyan()).unwrap_or("Unnamed".italic()));
-    };
-
     let indices = glb.meshes()
         .flat_map(|mesh| mesh.primitives())
         .filter_map(|primitive| primitive
@@ -148,7 +142,7 @@ pub fn main() {
 
     let num_joints = joints.len() as u32;
     let vj_height = num_joints.div_ceil(image_data.width()); // 4x u8 -> 1x pixel
-    println!(" · Joints: {}", num_joints.to_string().cyan().bold());
+    println!(" · Joints: {} (×4)", num_joints.to_string().cyan().bold());
 
     let weights = glb.meshes()
         .flat_map(|mesh| mesh.primitives())
@@ -161,20 +155,7 @@ pub fn main() {
 
     let num_weights = weights.len() as u32;
     let vw_height = num_weights.div_ceil(image_data.width()); // 4x u8 -> 1x pixel
-    println!(" · Weights: {}", num_weights.to_string().cyan().bold());
-
-    let ibms = glb.nodes()
-        .filter_map(|node| node.skin())
-        .filter_map(|skin| skin
-            .reader(|buffer| Some(&buffers[buffer.index()]))
-            .read_inverse_bind_matrices())
-        .flatten()
-        .map(|mat| Mat4::from_cols_array_2d(&mat))
-        .collect::<Vec<_>>();
-
-    let num_ibms = ibms.len() as u32;
-    let ibm_height = (num_ibms * 12).div_ceil(image_data.width()); // 12x f32 (only first three rows) -> 12x pixels
-    println!(" · Inverse Bind Matrices: {}", num_ibms.to_string().cyan().bold());
+    println!(" · Weights: {} (×4)", num_weights.to_string().cyan().bold());
 
     let extra = glb.nodes()
         .map(|node| node.extras())
@@ -192,8 +173,7 @@ pub fn main() {
         + vt_height             // UV coordinates
         + vn_height             // Vertex normals
         + vj_height             // Vertex joints
-        + vw_height             // Vertex weights
-        + ibm_height;           // Inverse bind matrices
+        + vw_height;            // Vertex weights
 
     if output_height > 4096 && image_data.width() < 4096 || output_height > 8 * image_data.width() {
         println!("output height ({}) may be too high, consider increasing width of input texture (currently {})", output_height, image_data.width());
@@ -233,8 +213,7 @@ pub fn main() {
     output_image.put_pixel(5, 0, image::Rgba([
         ((vw_height >> 8) & 0xFF) as u8,
         (vw_height & 0xFF) as u8,
-        ((ibm_height >> 8) & 0xFF) as u8,
-        (ibm_height & 0xFF) as u8]));
+        0x0, 0x0]));
 
     // texture
     output_image.copy_from(&image_data, 0, 1 + uv_height)
@@ -281,23 +260,31 @@ pub fn main() {
     }
     y_offset += vw_height;
 
-    // inverse bind matrices
-    for (i, value) in ibms.iter().enumerate() {
-        write_mat4(&mut output_image, i as u32, y_offset, image_data.width(), value);
-    }
-    y_offset += ibm_height;
+    let num_animations = glb.animations().len() as u32;
 
     if num_animations > 0 {
         let skin = glb.skins().next()
             .expect("No skin found in model, but required for animation extraction.");
 
+        println!(" · Bones: {}", skin.joints().count().to_string().cyan().bold());
+        println!(" · Animations: {}", num_animations.to_string().cyan().bold());
+
         glb.animations().par_bridge().for_each(|animation| {
-            let animation_name = animation.name().unwrap_or("unnamed").to_snake_case();
+            let animation_name = animation.name().unwrap_or("unnamed")
+                .to_snake_case()
+                .replace(" ", "_")
+                .replace("-", "_");
 
             let output_texture_path = output_texture_path.join(&animation_name);
             let output_model_path = output_model_path.join(&animation_name);
 
             let result = extract_skinning_matrices(&animation, &skin, &buffers);
+
+            println!("   - {} ({} frames)",
+                     animation.name()
+                         .map(|str| str.to_string().cyan())
+                         .unwrap_or("Unnamed".italic()),
+                     result.num_frames.to_string().cyan().bold());
 
             let animation_height = (result.num_frames * result.num_bones * 12).div_ceil(image_data.width());
 
@@ -585,7 +572,7 @@ fn extract_skinning_matrices(animation: &Animation, skin: &Skin, buffers: &Vec<g
         for (joint_idx, node) in joints.iter().enumerate() {
             let (default_t, default_r, default_s) = node.transform().decomposed();
             let mut t = Vec3::from_array(default_t);
-            let mut r = Quat::from_xyzw(default_r[0], default_r[1], default_r[2], default_r[3]);
+            let mut r = Quat::from_array(default_r);
             let mut s = Vec3::from_array(default_s);
 
             if let Some(track) = tracks.get(&joint_idx) {

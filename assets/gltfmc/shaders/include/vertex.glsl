@@ -40,7 +40,6 @@ GltfmcVertexData gltfmc_vertex() {
     int vnHeight = (header[4].r << 8) + header[4].g;
     int vjHeight = (header[4].b << 8) + header[4].a;
     int vwHeight = (header[5].r << 8) + header[5].g;
-    int ibmHeight = (header[5].b << 8) + header[5].a;
 
     int numFrames = (header[6].r << 8) + header[6].g;
     int numBones = (header[6].b << 8) + header[6].a;
@@ -62,28 +61,40 @@ GltfmcVertexData gltfmc_vertex() {
     result.normal = gltfmc_get_vec3(topLeft, textureSize.x, dataY, index);
     dataY += vnHeight;
 
-    ivec4 joint = gltfmc_get_ivec4(topLeft, textureSize.x, dataY, index);
+    ivec4 joints = gltfmc_get_ivec4(topLeft, textureSize.x, dataY, index);
     dataY += vjHeight;
 
-    ivec4 weight = gltfmc_get_ivec4(topLeft, textureSize.x, dataY, index);
+    vec4 weights = gltfmc_get_vec4(topLeft, textureSize.x, dataY, index);
     dataY += vwHeight;
 
-    mat4 ibm = gltfmc_get_mat4(topLeft, textureSize.x, dataY, index);
-    dataY += vwHeight;
+    if (numFrames > 0) {
+        float time = 24000 * GameTime /* TODO: multiply by animation speed */ ;
+        ivec3 encoded = ivec3(round(Color * 255.));
+        float timeOffset = 24000 * ((encoded.r << 16) + (encoded.g << 8) + encoded.b) / 16777216.0; /* TODO: don't forget to respect animation speed here! */
+        float animTime = max(0.0, time - timeOffset);
+        int frame = int(animTime) % numFrames;
+        float transition = fract(animTime);
+        bool loop = true; // TODO: Encode in texture
+        mat4 weightedMat = mat4(0.0);
 
-    float time = GameTime * 24000;
-    ivec3 encoded = ivec3(round(Color * 255.));
-    float timeOffset = ((encoded.r << 16) + (encoded.g << 8) + encoded.b) / 699.0506666667; // 2^24 / 24000
-    int frame = int(time - timeOffset) % numFrames;
-    float transition = fract(time);
+        for (int i = 0; i < 4; i++) {
+            int boneId = joints[i];
+            float weight = weights[i];
 
-    // if (numFrames > 1) {
-    //     index = (index + frameOffset) % (frameOffset * numFrames);
-    //     vec3 nextOffset = gltfmc_get_vec3(topLeft, textureSize.x, dataY + viHeight, index.x);
-    //     vec3 nextNormal = gltfmc_get_vec3(topLeft, textureSize.x, dataY + viHeight + vpHeight + vtHeight, index.z);
-    //     result.offset = mix(result.offset, nextOffset, transition);
-    //     result.normal = mix(result.normal, nextNormal, transition);
-    // }
+            if (weight <= 0.0) {
+                continue;
+            }
+
+            mat4 prevMax = gltfmc_get_mat4(topLeft, textureSize.x, dataY, frame * numBones + boneId);
+            int nextFrame = loop ? (frame + 1) % numFrames : min(frame + 1, numFrames - 1);
+            mat4 nextMat = gltfmc_get_mat4(topLeft, textureSize.x, dataY, nextFrame * numBones + boneId);
+            mat4 finalMat = prevMax * (1.0 - transition) + nextMat * transition;
+            weightedMat += weight * finalMat;
+        }
+
+        result.offset = (weightedMat * vec4(result.offset, 1.0)).xyz;
+        result.normal = (weightedMat * vec4(result.normal, 0.0)).xyz; // normal should not be translated!
+    }
 
     vec2 onePixel = 1. / atlasSize;
     result.uv = (vec2(topLeft.x, topLeft.y + 1 + uvHeight) + result.uv * textureSize) / atlasSize
